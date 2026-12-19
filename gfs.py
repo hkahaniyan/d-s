@@ -1,11 +1,33 @@
 # GFS RSI scanner (Month / Week / Day RSI14 + 30m RSI14) on Delta India perpetuals -> Telegram.
 # Long: month, week, day RSI > 60 and 30m RSI <= 40. Short: all three < 40 and 30m RSI >= 60.
+# Filter: daily ADX14 > 25.
 # Stop: 2x ATR14(30m) trailing. Signals only, places no trades.
 import time, datetime
 import scan as S
 
 S.STEP["30m"] = 1800
 UP, DN, SON_L, SON_S = 60.0, 40.0, 40.0, 60.0
+ADX_MIN = 25.0
+
+def adx(c, n=14):
+    if len(c) < 2 * n + 1: return None
+    trs, pdm, mdm = [], [], []
+    for i in range(1, len(c)):
+        h, l, pc = c[i]["h"], c[i]["l"], c[i-1]["c"]
+        up, dn = h - c[i-1]["h"], c[i-1]["l"] - l
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+    tr, p, m = sum(trs[:n]), sum(pdm[:n]), sum(mdm[:n])
+    dxs = []
+    for i in range(n, len(trs) + 1):
+        if i > n:
+            tr = tr - tr / n + trs[i-1]; p = p - p / n + pdm[i-1]; m = m - m / n + mdm[i-1]
+        pdi = 100 * p / tr if tr else 0; mdi = 100 * m / tr if tr else 0
+        dxs.append(100 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0)
+    a = sum(dxs[:n]) / n
+    for v in dxs[n:]: a = (a * (n - 1) + v) / n
+    return a
 
 def rsi(closes, n=14):
     if len(closes) <= n: return None
@@ -47,12 +69,14 @@ def main():
             if None in (rm, rw, rd): continue
             side = "L" if min(rm, rw, rd) > UP else "S" if max(rm, rw, rd) < DN else None
             if not side: continue
+            ad = adx(d)
+            if ad is None or ad <= ADX_MIN: continue  # daily trend must be strong
             b = S.candles(sym, "30m", 200)
             closes = [c["c"] for c in b]
             r_now, r_prev = rsi(closes), rsi(closes[:-1])
             if r_now is None or r_prev is None: continue
             name = "लॉन्ग" if side == "L" else "शॉर्ट"
-            bias.append("%s %s (M %.0f, W %.0f, D %.0f, 30m %.0f)" % (sym, name, rm, rw, rd, r_now))
+            bias.append("%s %s (M %.0f, W %.0f, D %.0f, ADX %.0f, 30m %.0f)" % (sym, name, rm, rw, rd, ad, r_now))
             ok = (lambda r: r <= SON_L) if side == "L" else (lambda r: r >= SON_S)
             if not (ok(r_now) and not ok(r_prev)): continue  # alert only when the son just crossed
             A = S.atr(b)
@@ -63,8 +87,8 @@ def main():
             pos_usd = (S.RISK_INR / S.USD_INR) / (amt / en)
             tgt = en + 2.5 * amt if side == "L" else en - 2.5 * amt
             ct = int(pos_usd / en / cv) if cv else None
-            msg = ("GFS ट्रेड मिला: %s %s\nRSI महीना %.0f, हफ़्ता %.0f, दिन %.0f, 30 मिनट %.0f\nएंट्री लगभग %s (30 मिनट कैंडल बंद)\nशुरुआती स्टॉप %s\nडेल्टा ट्रेल अमाउंट %s\nलक्ष्य इससे आगे %s\n₹%d जोखिम पर पोज़िशन $%.2f" %
-                   (sym, name, rm, rw, rd, r_now, S.fp(en), S.fp(stop), S.fp(amt), S.fp(tgt), S.RISK_INR, pos_usd))
+            msg = ("GFS ट्रेड मिला: %s %s\nRSI महीना %.0f, हफ़्ता %.0f, दिन %.0f, 30 मिनट %.0f, दिन का ADX %.0f\nएंट्री लगभग %s (30 मिनट कैंडल बंद)\nशुरुआती स्टॉप %s\nडेल्टा ट्रेल अमाउंट %s\nलक्ष्य इससे आगे %s\n₹%d जोखिम पर पोज़िशन $%.2f" %
+                   (sym, name, rm, rw, rd, r_now, ad, S.fp(en), S.fp(stop), S.fp(amt), S.fp(tgt), S.RISK_INR, pos_usd))
             if ct is not None: msg += (", करीब %d कॉन्ट्रैक्ट" % ct) if ct >= 1 else ", 1 कॉन्ट्रैक्ट से कम"
             msg += "\nये सिर्फ़ सिग्नल है, फ़ैसला आपका।"
             alerts.append(msg)
