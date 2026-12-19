@@ -1,0 +1,19 @@
+name: rsi-scan
+on:
+  schedule:
+    - cron: "5 0,4,8,12,16,20 * * *"
+  workflow_dispatch:
+jobs:
+  rsi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python rsi.py
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.T_T }}
+          TELEGRAM_CHAT_ID: ${{ secrets.T_CID }}
+          MIN_VOL_MUSD: "1"
