@@ -14,5 +14,5 @@ jobs:
           python-version: "3.12"
       - run: python scan.py
         env:
-          T_T: ${{ secrets.TELEGRAM_TOKEN }}
-          T_CID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_TOKEN: ${{ secrets.T_T }}
+          TELEGRAM_CHAT_ID: ${{ secrets.T_CID }}
