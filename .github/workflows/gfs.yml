@@ -1,0 +1,18 @@
+name: gfs-scan
+on:
+  schedule:
+    - cron: "1,31 * * * *"
+  workflow_dispatch:
+jobs:
+  gfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python gfs.py
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.T_T }}
+          TELEGRAM_CHAT_ID: ${{ secrets.T_CID }}
