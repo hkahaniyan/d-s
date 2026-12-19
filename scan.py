@@ -6,7 +6,7 @@ TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 CHAT = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 RISK_INR = float(os.environ.get("RISK_INR", "80"))
 USD_INR = float(os.environ.get("USD_INR", "85"))
-ATR_MULT = float(os.environ.get("ATR_MULT", "2"))
+ATR_MULT = float(os.environ.get("ATR_MULT", "3"))
 MIN_VOL = float(os.environ.get("MIN_VOL_MUSD", "2")) * 1e6
 MANUAL = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
 STEP = {"1d": 86400, "15m": 900}
