@@ -104,7 +104,7 @@ def main():
     coins = [x for x in tick if float(x.get("turnover_usd") or 0) >= MIN_VOL]
     now = int(time.time())
     new_day = now % 86400 < 20 * 60  # first run after the daily close (05:30 IST)
-    alerts, sigs, errs = [], 0, 0
+    alerts, sigs, errs, names = [], 0, 0, []
     for x in coins:
         sym = x["symbol"]
         try:
@@ -113,6 +113,7 @@ def main():
             if not sig: continue
             sigs += 1
             side = "लॉन्ग" if sig["side"] == "L" else "शॉर्ट"
+            names.append("%s %s (लेवल %s)" % (sym, side, fp(sig["lvl"])))
             if new_day and sig["back"] == 0:
                 alerts.append("नया डेली ब्रेकआउट: %s %s\nतोड़ा लेवल %s, वॉल्यूम %.1f गुना\nएंट्री के लिए 15 मिनट पर पुलबैक का इंतज़ार करें।" % (sym, side, fp(sig["lvl"]), sig["vx"]))
             b = candles(sym, "15m", 300)
@@ -136,7 +137,9 @@ def main():
         time.sleep(0.15)
     for a in alerts: send(a)
     if MANUAL:
-        send("स्कैनर ठीक चल रहा है। %d कॉइन देखे, %d पर डेली सिग्नल, %d अलर्ट, %d पढ़ नहीं पाए।" % (len(coins), sigs, len(alerts), errs))
+        msg = "स्कैनर ठीक चल रहा है। %d कॉइन देखे, %d पर डेली सिग्नल, %d अलर्ट, %d पढ़ नहीं पाए।" % (len(coins), sigs, len(alerts), errs)
+        if names: msg += "\nडेली सिग्नल वाले कॉइन:\n" + "\n".join(names)
+        send(msg)
 
 if __name__ == "__main__":
     try:
