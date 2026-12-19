@@ -1,11 +1,11 @@
 # GFS RSI scanner (Month / Week / Day RSI14 + 30m RSI14) on Delta India perpetuals -> Telegram.
-# Long: month, week, day RSI > 60 and 30m RSI <= 50. Short: all three < 40 and 30m RSI >= 50.
+# Long: month, week, day RSI > 60 and 30m RSI <= 40. Short: all three < 40 and 30m RSI >= 60.
 # Stop: 2x ATR14(30m) trailing. Signals only, places no trades.
 import time, datetime
 import scan as S
 
 S.STEP["30m"] = 1800
-UP, DN, SON = 60.0, 40.0, 50.0
+UP, DN, SON_L, SON_S = 60.0, 40.0, 40.0, 60.0
 
 def rsi(closes, n=14):
     if len(closes) <= n: return None
@@ -53,7 +53,7 @@ def main():
             if r_now is None or r_prev is None: continue
             name = "लॉन्ग" if side == "L" else "शॉर्ट"
             bias.append("%s %s (M %.0f, W %.0f, D %.0f, 30m %.0f)" % (sym, name, rm, rw, rd, r_now))
-            ok = (lambda r: r <= SON) if side == "L" else (lambda r: r >= SON)
+            ok = (lambda r: r <= SON_L) if side == "L" else (lambda r: r >= SON_S)
             if not (ok(r_now) and not ok(r_prev)): continue  # alert only when the son just crossed
             A = S.atr(b)
             if not A: continue
