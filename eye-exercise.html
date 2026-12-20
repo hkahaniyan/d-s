@@ -53,6 +53,14 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 #jap{position:absolute;left:50%;transform:translateX(-50%);bottom:46px;z-index:3;display:flex;flex-direction:column;align-items:center;gap:0;min-width:190px;padding:8px 18px;border-radius:18px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.3;opacity:.85;transition:opacity .4s}
 #jap b{font-weight:600}#jap span{color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums}
 #jap.pulse{border-color:var(--dot)}body.focus #jap{opacity:.55}
+#warm,#dim{position:fixed;inset:0;pointer-events:none;z-index:8}
+#warm{background:rgba(255,150,40,.22);mix-blend-mode:multiply;display:none}body.wm #warm{display:block}
+#dim{background:#000;opacity:0}
+#blink{position:fixed;left:0;right:0;top:84px;text-align:center;color:var(--soft);font-size:18px;opacity:0;transition:opacity .6s;pointer-events:none;z-index:7}#blink.show{opacity:1}
+#brk{position:fixed;inset:0;z-index:9;display:none;place-items:center;text-align:center;background:var(--bg);color:var(--ink);padding:24px}#brk.on{display:grid}
+#brk b{display:block;font-size:64px;font-variant-numeric:tabular-nums;margin:12px 0}
+#bright{width:120px;height:44px}
+.note{width:100%;text-align:center;color:var(--soft);font-size:13px}
 #ytBox{position:fixed;top:80px;right:8px;width:160px;height:90px;z-index:6;display:none;border-radius:8px;overflow:hidden;background:#000;transition:opacity .4s,width .4s,height .4s}
 #ytBox.on{display:block}body.focus #ytBox{width:120px;height:68px;opacity:.35}#ytBox iframe{width:100%;height:100%;border:0}
 #ytOpen{display:none}#ytOpen.on{display:inline-flex;align-items:center;min-height:44px;padding:6px 16px;border-radius:22px;border:1.5px solid #d0d0d0;color:var(--ink);text-decoration:none;font-weight:600}#ytOpen.hot{background:#c4302b;border-color:#c4302b;color:#fff}
@@ -96,18 +104,26 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
   <div class="grp"><span class="lbl">दिन का टारगेट</span>
     <input id="tgt" type="number" min="0.5" max="16" step="0.5" inputmode="decimal" aria-label="दिन का टारगेट, घंटे में"><span class="lbl">घंटे</span>
   </div>
+  <div class="grp"><span class="lbl">आँखों का आराम</span>
+    <button id="wmB"></button><button id="blB"></button><button id="twB"></button>
+    <span class="lbl">रोशनी</span><input id="bright" type="range" min="30" max="100" aria-label="स्क्रीन की रोशनी">
+  </div>
+  <div class="note">ये सब आराम के लिए है। आँखों में दिक्कत बनी रहे तो आँखों के डॉक्टर को ज़रूर दिखाएँ।</div>
   <button id="wake"></button>
   <button id="full">⛶ पूरी स्क्रीन</button>
 </div>
+<div id="blink">पलक झपकाएँ</div>
+<div id="brk"><div>20-20-20 आराम<b id="brkN">20</b>20 फ़ीट (लगभग 6 मीटर) दूर किसी चीज़ को देखिए<br><br><button id="brkSkip">अभी छोड़ें</button></div></div>
+<div id="warm"></div><div id="dim"></div>
 <div id="mini"><button id="go">▶ शुरू करें</button><button id="set">⚙ सेटिंग</button></div>
 <div id="ytBox"><div id="ytPlayer"></div></div>
 <script>
 {
 const $=i=>document.getElementById(i);
 const dot=$('dot'),go=$('go'),msg=$('msg'),tm=$('time');
-let st={v2:0,wk:true,sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
+let st={v3:0,wm:true,bl:true,tw:true,br:100,v2:0,wk:true,sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
 try{Object.assign(st,JSON.parse(localStorage.getItem('eyedot')||'{}'))}catch(e){}
-if(!st.v2){st.c='night';st.v2=1;try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}}
+if(st.v3!==1){st.c='night';st.v2=1;st.v3=1;try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}}
 const save=()=>{try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}};
 const au=$('au');let hasSong=false,fadeT=0;
 function idb(fn){try{const r=indexedDB.open('eyedot',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>fn(r.result)}catch(e){}}
@@ -172,14 +188,24 @@ function fmt(s){s=Math.ceil(s);return Math.floor(s/60)+':'+String(s%60).padStart
 function showTime(){tm.innerHTML='हो गया '+fmt(el)+(st.t?'<span>बाकी '+fmt(Math.max(left,0))+'</span>':'')}
 function mark(){
   document.querySelectorAll('#speeds button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.s===st.s));
-  document.body.dataset.c=st.c;$('wake').textContent=st.wk?'☀ स्क्रीन चालू रखें: हाँ':'☀ स्क्रीन चालू रखें: नहीं';$('wake').setAttribute('aria-pressed',!!st.wk);document.body.classList.toggle('abc',st.sh!=='dot');document.querySelectorAll('#shapes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sh===st.sh));
+  document.body.dataset.c=st.c;document.body.classList.toggle('wm',!!st.wm);$('dim').style.opacity=((100-st.br)/100*.75).toFixed(2);$('bright').value=st.br;
+  $('wmB').textContent='नीली रोशनी कम: '+(st.wm?'हाँ':'नहीं');$('wmB').setAttribute('aria-pressed',!!st.wm);
+  $('blB').textContent='पलक याद दिलाएँ: '+(st.bl?'हाँ':'नहीं');$('blB').setAttribute('aria-pressed',!!st.bl);
+  $('twB').textContent='20-20-20 आराम: '+(st.tw?'हाँ':'नहीं');$('twB').setAttribute('aria-pressed',!!st.tw);$('wake').textContent=st.wk?'☀ स्क्रीन चालू रखें: हाँ':'☀ स्क्रीन चालू रखें: नहीं';$('wake').setAttribute('aria-pressed',!!st.wk);document.body.classList.toggle('abc',st.sh!=='dot');document.querySelectorAll('#shapes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sh===st.sh));
   $('mus').textContent=st.m?'चालू':'बंद';$('mus').setAttribute('aria-pressed',st.m);$('vol').value=st.v;document.querySelectorAll('#japMode button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.a==='1')===!!st.ja));document.querySelectorAll('#japRate button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===st.jr));$('japVoice').textContent=st.jv?'🔊 बोलकर गिने':'🔇 चुपचाप गिने';$('japVoice').setAttribute('aria-pressed',!!st.jv);document.body.classList.toggle('src-yt',st.src==='yt');document.querySelectorAll('#srcs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.src===st.src));$('ytUrl').value=st.yt||'';$('tgt').value=st.g;$('vol').disabled=!st.m;
   document.querySelectorAll('#colors button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===st.c));
   document.querySelectorAll('#timers button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.t===st.t));
 }
+let blinkT=0,sinceBrk=0,brkT=0;
+function takeBreak(){pause();let n=20;const o=$('brk');$('brkN').textContent=n;o.classList.add('on');clearInterval(brkT);
+  brkT=setInterval(()=>{n--;$('brkN').textContent=n;if(n<=0)endBreak(true)},1000)}
+function endBreak(resume){clearInterval(brkT);$('brk').classList.remove('on');if(resume)start()}
 function tick(now){
   const dt=Math.min((now-last)/1000,.1);last=now;
-  {const np=phase+dt/st.s;if(np>=1)nextLetter();phase=np%1}draw();el+=dt;day.sec+=dt;if(now-lastSave>3000){lastSave=now;saveDay();showDay()}
+  {const np=phase+dt/st.s;if(np>=1)nextLetter();phase=np%1}draw();el+=dt;day.sec+=dt;
+  if(st.bl){blinkT+=dt;if(blinkT>=20){blinkT=0;const b=$('blink');b.classList.add('show');setTimeout(()=>b.classList.remove('show'),2500)}}
+  if(st.tw){sinceBrk+=dt;if(sinceBrk>=1200){sinceBrk=0;takeBreak();return}}
+  if(now-lastSave>3000){lastSave=now;saveDay();showDay()}
   if(st.t)left-=dt;showTime();if(st.t&&left<=0)return finish();
   raf=requestAnimationFrame(tick);
 }
@@ -214,6 +240,11 @@ async function wakeOn(){if(!st.wk||document.hidden)return;if('wakeLock' in navig
 function wakeOff(){try{wl&&wl.release()}catch(e){}wl=null;fbOff()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeOn()});
 addEventListener('pointerdown',()=>wakeOn(),true);
+$('wmB').addEventListener('click',()=>{st.wm=!st.wm;save();mark()});
+$('blB').addEventListener('click',()=>{st.bl=!st.bl;save();mark()});
+$('twB').addEventListener('click',()=>{st.tw=!st.tw;sinceBrk=0;save();mark()});
+$('bright').addEventListener('input',e=>{st.br=+e.target.value;save();mark()});
+$('brkSkip').addEventListener('click',()=>endBreak(true));
 $('wake').addEventListener('click',()=>{st.wk=!st.wk;save();mark();st.wk?wakeOn():wakeOff()});
 $('shapes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.sh=b.dataset.sh;save();mark();firstLetter()});
 let jap={d:dkey(),c:0};
