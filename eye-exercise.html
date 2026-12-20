@@ -75,6 +75,7 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
   <div id="msg">शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें</div>
 </div>
 <div id="bar">
+  <div class="grp" id="zooms"><span class="lbl">ज़ूम</span><button data-z="0.8">80% से 100%</button><button data-z="0.08">छोटे से बड़ा</button></div>
   <div class="grp" id="shapes"><span class="lbl">क्या दिखे</span><button data-sh="mix">अक्षर मिक्स</button><button data-sh="abc">क्रम से A–Z</button><button data-sh="dot">डॉट</button></div>
   <div class="grp" id="colors"><span class="lbl">रंग</span>
     <button data-c="night">काला पीछे, सफ़ेद अक्षर</button><button data-c="green">हरा</button><button data-c="black">काला डॉट</button><button data-c="calm">हल्का हरा पीछे</button>
@@ -115,7 +116,7 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 {
 const $=i=>document.getElementById(i);
 const dot=$('dot'),go=$('go'),msg=$('msg'),tm=$('time');
-let st={v3:0,wm:true,bl:true,tw:true,br:100,v2:0,wk:true,sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
+let st={z:.8,v3:0,wm:true,bl:true,tw:true,br:100,v2:0,wk:true,sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
 try{Object.assign(st,JSON.parse(localStorage.getItem('eyedot')||'{}'))}catch(e){}
 if(st.v3!==1){st.c='night';st.v2=1;st.v3=1;try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}}
 const save=()=>{try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}};
@@ -170,19 +171,19 @@ function showDay(){
   $('todayTxt').textContent=t;
   document.querySelector('#prog i').style.width=Math.min(day.sec/goal*100,100)+'%';
 }
-const MIN=.08,MAX=1;
+const MAX=1;
 let li=0;const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 let deck=[],dpos=0,lastL='';
 function shuffle(){const a=ABC.split('');for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}if(a[0]===lastL){const k=1+Math.floor(Math.random()*25);[a[0],a[k]]=[a[k],a[0]]}deck=a;dpos=0}
 function nextLetter(){let L;if(st.sh==='mix'){if(dpos>=deck.length)shuffle();L=deck[dpos++]}else{li=(li+1)%26;L=ABC[li]}lastL=L;$('ltr').textContent=L}
 function firstLetter(){li=0;shuffle();const L=st.sh==='mix'?deck[dpos++]:'A';lastL=L;$('ltr').textContent=L}
 function size(){const v=Math.min(innerWidth,$('stage').clientHeight||innerHeight);dot.style.width=dot.style.height=Math.round(v*.72)+'px';$('ltr').style.fontSize=Math.round(v*.72*.95)+'px'}
-function draw(){const k=(1-Math.cos(phase*2*Math.PI))/2;dot.style.transform='scale('+(MIN+(MAX-MIN)*k).toFixed(4)+')'}
+function draw(){const k=(1-Math.cos(phase*2*Math.PI))/2;const MIN=st.z||.8;dot.style.transform='scale('+(MIN+(MAX-MIN)*k).toFixed(4)+')'}
 function fmt(s){s=Math.ceil(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
 function showTime(){tm.innerHTML='हो गया '+fmt(el)+(st.t?'<span>बाकी '+fmt(Math.max(left,0))+'</span>':'')}
 function mark(){
   document.querySelectorAll('#speeds button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.s===st.s));
-  document.body.dataset.c=st.c;document.body.classList.toggle('wm',!!st.wm);$('dim').style.opacity=((100-st.br)/100*.75).toFixed(2);$('bright').value=st.br;
+  document.body.dataset.c=st.c;document.querySelectorAll('#zooms button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.z===st.z));document.body.classList.toggle('wm',!!st.wm);$('dim').style.opacity=((100-st.br)/100*.75).toFixed(2);$('bright').value=st.br;
   $('wmB').textContent='नीली रोशनी कम: '+(st.wm?'हाँ':'नहीं');$('wmB').setAttribute('aria-pressed',!!st.wm);
   $('blB').textContent='पलक याद दिलाएँ: '+(st.bl?'हाँ':'नहीं');$('blB').setAttribute('aria-pressed',!!st.bl);
   $('twB').textContent='20-20-20 आराम: '+(st.tw?'हाँ':'नहीं');$('twB').setAttribute('aria-pressed',!!st.tw);$('wake').textContent=st.wk?'☀ स्क्रीन चालू रखें: हाँ':'☀ स्क्रीन चालू रखें: नहीं';$('wake').setAttribute('aria-pressed',!!st.wk);document.body.classList.toggle('abc',st.sh!=='dot');document.querySelectorAll('#shapes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sh===st.sh));
@@ -240,6 +241,7 @@ $('twB').addEventListener('click',()=>{st.tw=!st.tw;sinceBrk=0;save();mark()});
 $('bright').addEventListener('input',e=>{st.br=+e.target.value;save();mark()});
 $('brkSkip').addEventListener('click',()=>endBreak(true));
 $('wake').addEventListener('click',()=>{st.wk=!st.wk;save();mark();st.wk?wakeOn():wakeOff()});
+$('zooms').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.z=+b.dataset.z;save();mark();draw()});
 $('shapes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.sh=b.dataset.sh;save();mark();firstLetter()});
 au.addEventListener('ended',()=>{if(run&&st.m&&st.src!=='yt'){au.currentTime=0;au.play().catch(()=>{})}});
 $('set').addEventListener('click',()=>document.body.classList.toggle('open'));
