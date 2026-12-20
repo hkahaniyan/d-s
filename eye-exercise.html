@@ -10,6 +10,12 @@
 <style>
 :root{color-scheme:light;--ink:#111;--soft:#6b6b6b;--line:#e4e4e4;--bg:#fff;--dot:#3f8f5a}
 body[data-c=black]{--dot:#000}
+body[data-c=night]{--bg:#000;--dot:#fff;--ink:#eee;--soft:#8a8a8a;--line:#2a2a2a;color-scheme:dark}
+body[data-c=night] button{border-color:#444}
+body[data-c=night] button[aria-pressed=true],body[data-c=night] #go{background:#eee;color:#000;border-color:#eee}
+body[data-c=night] #jap{opacity:.6}body[data-c=night].focus #jap{opacity:.35}
+body[data-c=night] #bar{box-shadow:0 -8px 24px rgba(0,0,0,.6)}
+body[data-c=night] #time{color:#aaa}html:has(body[data-c=night]){background:#000}
 body[data-c=calm]{--bg:#e3f1e6;--dot:#1f5a36;--line:#cfe3d4}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -63,7 +69,7 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 <div id="bar">
   <div class="grp" id="shapes"><span class="lbl">क्या दिखे</span><button data-sh="mix">अक्षर मिक्स</button><button data-sh="abc">क्रम से A–Z</button><button data-sh="dot">डॉट</button></div>
   <div class="grp" id="colors"><span class="lbl">रंग</span>
-    <button data-c="green">हरा डॉट</button><button data-c="black">काला डॉट</button><button data-c="calm">हल्का हरा पीछे</button>
+    <button data-c="night">काला पीछे, सफ़ेद अक्षर</button><button data-c="green">हरा</button><button data-c="black">काला डॉट</button><button data-c="calm">हल्का हरा पीछे</button>
   </div>
   <div class="grp" id="speeds"><span class="lbl">रफ़्तार</span>
     <button data-s="9">धीमा</button><button data-s="6">मध्यम</button><button data-s="3.5">तेज़</button>
@@ -99,8 +105,9 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 {
 const $=i=>document.getElementById(i);
 const dot=$('dot'),go=$('go'),msg=$('msg'),tm=$('time');
-let st={wk:true,sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
+let st={v2:0,wk:true,sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
 try{Object.assign(st,JSON.parse(localStorage.getItem('eyedot')||'{}'))}catch(e){}
+if(!st.v2){st.c='night';st.v2=1;try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}}
 const save=()=>{try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}};
 const au=$('au');let hasSong=false,fadeT=0;
 function idb(fn){try{const r=indexedDB.open('eyedot',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>fn(r.result)}catch(e){}}
