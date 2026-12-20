@@ -42,6 +42,9 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 #ytRes img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:#ddd}
 #ytMsg{width:100%;text-align:center;color:var(--soft);font-size:14px}
 #ytQ,#ytUrl,#ytKey{flex:1 1 220px;font:inherit;font-size:16px;min-height:44px;padding:4px 10px;border:1.5px solid #d0d0d0;border-radius:10px;background:var(--bg);color:var(--ink)}
+#jap{position:absolute;left:50%;transform:translateX(-50%);bottom:46px;z-index:3;display:flex;flex-direction:column;align-items:center;gap:0;min-width:190px;padding:8px 18px;border-radius:18px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.3;opacity:.85;transition:opacity .4s}
+#jap b{font-weight:600}#jap span{color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums}
+#jap.pulse{border-color:var(--dot)}body.focus #jap{opacity:.55}
 #ytBox{position:fixed;top:80px;right:8px;width:160px;height:90px;z-index:6;display:none;border-radius:8px;overflow:hidden;background:#000;transition:opacity .4s,width .4s,height .4s}
 #ytBox.on{display:block}body.focus #ytBox{width:120px;height:68px;opacity:.35}#ytBox iframe{width:100%;height:100%;border:0}
 #ytOpen{display:none}#ytOpen.on{display:inline-flex;align-items:center;min-height:44px;padding:6px 16px;border-radius:22px;border:1.5px solid #d0d0d0;color:var(--ink);text-decoration:none;font-weight:600}#ytOpen.hot{background:#c4302b;border-color:#c4302b;color:#fff}
@@ -52,6 +55,7 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
   <div id="dot"></div>
   <div id="time"></div>
   <div id="today"><div id="todayTxt"></div><div id="prog"><i></i></div></div>
+  <button id="jap" aria-label="I am thankful गिनें"><b>🙏 I am thankful</b><span id="japTxt"></span></button>
   <div id="msg">शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें</div>
 </div>
 <div id="bar">
@@ -74,6 +78,12 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
     <input id="ytQ" type="search" placeholder="गाने का नाम लिखें" aria-label="YouTube पर गाना खोजें"><button id="ytFind">🔍 खोजें</button><div id="ytMsg"></div><div id="ytRes"></div>
     <input id="ytUrl" type="url" placeholder="या YouTube का लिंक यहाँ डालें" aria-label="YouTube लिंक"><button id="ytSet">लगाएँ</button><a id="ytOpen" target="_blank" rel="noopener">▶ YouTube में चलाएँ</a></div>
   <audio id="au" loop preload="auto"></audio>
+  <div class="grp"><span class="lbl">जप: I am thankful (16 माला × 108)</span>
+    <span class="grp" id="japMode"><button data-a="1">अपने आप गिनें</button><button data-a="0">टैप से गिनें</button></span>
+    <span class="grp" id="japRate"><button data-r="0.8">धीमा</button><button data-r="1">सामान्य</button><button data-r="1.3">तेज़</button></span>
+    <button id="japVoice"></button>
+    <button id="japMinus">−1</button><button id="japReset">आज का जप शून्य करें</button>
+  </div>
   <div class="grp"><span class="lbl">दिन का टारगेट</span>
     <input id="tgt" type="number" min="0.5" max="16" step="0.5" inputmode="decimal" aria-label="दिन का टारगेट, घंटे में"><span class="lbl">घंटे</span>
   </div>
@@ -85,7 +95,7 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 {
 const $=i=>document.getElementById(i);
 const dot=$('dot'),go=$('go'),msg=$('msg'),tm=$('time');
-let st={s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
+let st={ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
 try{Object.assign(st,JSON.parse(localStorage.getItem('eyedot')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}};
 const au=$('au');let hasSong=false,fadeT=0;
@@ -95,18 +105,34 @@ idb(db=>{try{const q=db.transaction('f').objectStore('f').get('song');q.onsucces
 function fadeTo(target,ms,then){clearInterval(fadeT);const from=au.volume,t0=performance.now();fadeT=setInterval(()=>{const p=Math.min((performance.now()-t0)/ms,1);au.volume=Math.max(0,Math.min(1,from+(target-from)*p));if(p>=1){clearInterval(fadeT);then&&then()}},50)}
 let ytP=null,ytReady=false,ytApi=false;
 function ytId(u){u=(u||'').trim();if(/^[\w-]{11}$/.test(u))return u;const m=u.match(/(?:youtu\.be\/|[?&]v=|\/(?:embed|shorts|live)\/)([\w-]{11})/);return m?m[1]:''}
+let ytCur='',ytPend='',ytRetry=0;
+function ytState(){try{return ytP.getPlayerState()}catch(e){return -2}}
+function ytStart(id,play){
+  if(!ytP||!ytReady){ytPend=id;if(play)ytWant=true;return}
+  try{
+    if(id!==ytCur){ytCur=id;play?ytP.loadVideoById({videoId:id,startSeconds:0}):ytP.cueVideoById({videoId:id,startSeconds:0})}
+    else if(play){if(ytState()===0)ytP.seekTo(0,true);ytP.playVideo()}
+    ytP.setVolume(st.v);if(ytP.isMuted&&ytP.isMuted())ytP.unMute();
+  }catch(e){}
+  if(play){clearTimeout(ytRetry);ytRetry=setTimeout(()=>{const s=ytState();if(s!==1&&s!==3&&wantYt()){try{ytP.loadVideoById({videoId:id,startSeconds:0})}catch(e){}}},2500)}
+}
+const wantYt=()=>st.m&&st.src==='yt'&&(run||ytWant);
 function ytLoad(){
   const id=ytId(st.yt);$('ytOpen').classList.toggle('on',!!id);$('ytBox').classList.toggle('on',!!id);
   if(!id)return;$('ytOpen').href='https://www.youtube.com/watch?v='+id;
-  if(ytP&&ytReady){ytP.cueVideo(id);return}
-  if(ytP)return;
-  const mk=()=>{ytP=new YT.Player('ytPlayer',{host:'https://www.youtube-nocookie.com',videoId:id,playerVars:Object.assign({playsinline:1,loop:1,playlist:id,rel:0},/^https?:$/.test(location.protocol)?{origin:location.origin}:{}),events:{onReady:()=>{ytReady=true;ytP.setVolume(st.v);if((run&&st.m&&st.src==='yt')||ytWant)ytP.playVideo();ytWant=false},onError:()=>{ytErr()},onStateChange:e=>{if(e.data===1){$('ytOpen').classList.remove('hot')}if(e.data===0&&run&&st.m)try{ytP.playVideo()}catch(x){}}}})};
+  if(ytP){ytStart(id,false);return}
+  ytPend=id;
+  const mk=()=>{if(ytP)return;ytP=new YT.Player('ytPlayer',{host:'https://www.youtube-nocookie.com',playerVars:Object.assign({playsinline:1,rel:0,modestbranding:1},/^https?:$/.test(location.protocol)?{origin:location.origin}:{}),events:{
+    onReady:()=>{ytReady=true;const p=ytPend||ytId(st.yt);ytPend='';const go=(run&&st.m&&st.src==='yt')||ytWant;ytWant=false;if(p)ytStart(p,go)},
+    onError:()=>{ytErr()},
+    onStateChange:e=>{if(e.data===1){$('ytOpen').classList.remove('hot');clearTimeout(ytRetry)}
+      if(e.data===0&&st.m&&st.src==='yt'&&run){try{ytP.seekTo(0,true);ytP.playVideo()}catch(x){}}}}})};
   if(window.YT&&YT.Player)return mk();
   window.onYouTubeIframeAPIReady=mk;
   if(!ytApi){ytApi=true;const sc=document.createElement('script');sc.src='https://www.youtube.com/iframe_api';document.head.appendChild(sc)}
 }
-function musicOn(){if(!st.m)return;if(st.src==='yt'){if(ytP&&ytReady){try{ytP.setVolume(st.v);ytP.playVideo()}catch(e){}}else if(run&&!ytId(st.yt))msg.textContent='नीचे YouTube का लिंक डालकर "लगाएँ" दबाएँ';return}if(!hasSong){if(run)msg.textContent='संगीत के लिए नीचे "MP3 चुनें" दबाएँ';return}au.volume=Math.min(au.volume,st.v/100);const p=au.play();if(p&&p.catch)p.catch(()=>{});fadeTo(st.v/100,800)}
-function musicOff(fade){if(ytP&&ytReady){try{ytP.pauseVideo()}catch(e){}}if(!hasSong)return;fadeTo(0,(fade||.3)*1000,()=>au.pause())}
+function musicOn(){if(!st.m)return;if(st.src==='yt'){const id=ytId(st.yt);if(id){ytLoad();ytStart(id,true)}else if(run)msg.textContent='नीचे YouTube का लिंक डालकर "लगाएँ" दबाएँ';return}if(!hasSong){if(run)msg.textContent='संगीत के लिए नीचे "MP3 चुनें" दबाएँ';return}au.volume=Math.min(au.volume,st.v/100);const p=au.play();if(p&&p.catch)p.catch(()=>{});fadeTo(st.v/100,800)}
+function musicOff(fade){clearTimeout(ytRetry);ytWant=false;if(ytP&&ytReady){try{ytP.pauseVideo()}catch(e){}}if(!hasSong)return;fadeTo(0,(fade||.3)*1000,()=>au.pause())}
 let run=false,phase=0,last=0,left=0,raf=0,el=0,lastSave=0;
 const dkey=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
 let day={d:dkey(),sec:0,n:0};
@@ -131,7 +157,7 @@ function showTime(){tm.innerHTML='हो गया '+fmt(el)+(st.t?'<span>बा
 function mark(){
   document.querySelectorAll('#speeds button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.s===st.s));
   document.body.dataset.c=st.c;
-  $('mus').textContent=st.m?'चालू':'बंद';$('mus').setAttribute('aria-pressed',st.m);$('vol').value=st.v;document.body.classList.toggle('src-yt',st.src==='yt');document.querySelectorAll('#srcs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.src===st.src));$('ytUrl').value=st.yt||'';$('tgt').value=st.g;$('vol').disabled=!st.m;
+  $('mus').textContent=st.m?'चालू':'बंद';$('mus').setAttribute('aria-pressed',st.m);$('vol').value=st.v;document.querySelectorAll('#japMode button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.a==='1')===!!st.ja));document.querySelectorAll('#japRate button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===st.jr));$('japVoice').textContent=st.jv?'🔊 बोलकर गिने':'🔇 चुपचाप गिने';$('japVoice').setAttribute('aria-pressed',!!st.jv);document.body.classList.toggle('src-yt',st.src==='yt');document.querySelectorAll('#srcs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.src===st.src));$('ytUrl').value=st.yt||'';$('tgt').value=st.g;$('vol').disabled=!st.m;
   document.querySelectorAll('#colors button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===st.c));
   document.querySelectorAll('#timers button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.t===st.t));
 }
@@ -144,26 +170,62 @@ function tick(now){
 function start(){
   if(st.t&&left<=0){left=st.t*60;el=0}
   run=true;go.textContent='❚❚ रोकें';msg.textContent='डॉट पर नज़र टिकाए रखें';
-  document.body.classList.remove('open');document.body.classList.add('focus');musicOn();last=performance.now();raf=requestAnimationFrame(tick);
+  document.body.classList.remove('open');document.body.classList.add('focus');musicOn();if(typeof japStart==='function')japStart();last=performance.now();raf=requestAnimationFrame(tick);
 }
 function pause(){
-  run=false;cancelAnimationFrame(raf);musicOff();saveDay();showDay();go.textContent='▶ जारी रखें';msg.textContent='रुका हुआ है';
+  run=false;cancelAnimationFrame(raf);musicOff();japStop();saveDay();showDay();go.textContent='▶ जारी रखें';msg.textContent='रुका हुआ है';
   document.body.classList.remove('focus');
 }
 function finish(){
-  run=false;cancelAnimationFrame(raf);musicOff(1.2);day.n++;saveDay();showDay();left=0;tm.textContent='कुल समय '+fmt(el);
+  run=false;cancelAnimationFrame(raf);musicOff(1.2);japStop();day.n++;saveDay();showDay();left=0;tm.textContent='कुल समय '+fmt(el);
   const from=phase,t0=performance.now();
   (function ease(n){const p=Math.min((n-t0)/1500,1);phase=from+(1-from)*p;draw();if(p<1)requestAnimationFrame(ease);else phase=0})(t0);
   go.textContent='▶ फिर से करें';msg.textContent='सत्र पूरा हुआ। अगले सत्र से पहले एक मिनट आँखें बंद करके आराम दें';
   document.body.classList.remove('focus');
 }
-function reset(){cancelAnimationFrame(raf);run=false;musicOff();phase=0;draw();left=st.t*60;el=0;showTime();go.textContent='▶ शुरू करें';msg.textContent='शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें';document.body.classList.remove('focus')}
+function reset(){cancelAnimationFrame(raf);run=false;musicOff();if(typeof japStop==='function')japStop();phase=0;draw();left=st.t*60;el=0;showTime();go.textContent='▶ शुरू करें';msg.textContent='शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें';document.body.classList.remove('focus')}
 go.addEventListener('click',()=>run?pause():start());
 $('stage').addEventListener('click',()=>run?pause():start());
 $('speeds').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.s=+b.dataset.s;save();mark()});
 $('colors').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.c=b.dataset.c;save();mark()});
 $('mus').addEventListener('click',()=>{st.m=!st.m;save();mark();st.m&&run?musicOn():musicOff()});
 $('pick').addEventListener('click',()=>$('file').click());
+let jap={d:dkey(),c:0};
+try{const x=JSON.parse(localStorage.getItem('eyedot-jap')||'{}');if(x.d===dkey())jap=Object.assign(jap,x)}catch(e){}
+const saveJap=()=>{try{localStorage.setItem('eyedot-jap',JSON.stringify(jap))}catch(e){}};
+function showJap(){if(jap.d!==dkey()){jap={d:dkey(),c:0};saveJap()}const m=Math.floor(jap.c/108),b=jap.c%108;
+  $('japTxt').textContent=(m>=16?'आज की 16 माला पूरी · कुल '+jap.c:'मनका '+b+'/108 · माला '+m+'/16')+(st.ja?' · अपने आप':'')}
+function vib(p){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
+function japInc(){if(jap.d!==dkey())jap={d:dkey(),c:0};jap.c++;saveJap();showJap();
+  const j=$('jap');j.classList.add('pulse');setTimeout(()=>j.classList.remove('pulse'),150);
+  if(jap.c%108===0){vib([60,60,60]);if(jap.c/108===16){vib([100,80,100,80,200]);msg.textContent='आज की 16 माला पूरी हुईं 🙏'}else msg.textContent='माला '+(jap.c/108)+' पूरी हुई'}else vib(15)}
+$('jap').addEventListener('click',e=>{e.stopPropagation();japInc()});
+let japGen=0,japT=0,japW=0,japFail=0;
+const synth=window.speechSynthesis;
+function japVoicePick(){try{const v=synth.getVoices();return v.find(x=>/en[-_]IN/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null}catch(e){return null}}
+function japStop(){japGen++;clearTimeout(japT);clearTimeout(japW);try{synth&&synth.cancel()}catch(e){}}
+function japStart(){japStop();if(!st.ja)return;japFail=0;japStep(japGen)}
+function japStep(g){
+  if(g!==japGen||!run||!st.ja)return;
+  if(jap.c>=16*108){msg.textContent='आज की 16 माला पूरी हुईं 🙏';return}
+  const next=()=>{if(g!==japGen)return;clearTimeout(japW);japInc();japT=setTimeout(()=>japStep(g),Math.round(450/st.jr))};
+  if(st.jv&&synth&&japFail<3){
+    try{const u=new SpeechSynthesisUtterance('I am thankful');const v=japVoicePick();if(v)u.voice=v;u.lang=v?v.lang:'en-IN';u.rate=0.9*st.jr;
+      let done=false;const end=()=>{if(!done){done=true;next()}};
+      u.onend=end;u.onerror=()=>{if(!done){japFail++;done=true;if(g===japGen)japT=setTimeout(()=>japStep(g),300)}};
+      japW=setTimeout(()=>{japFail++;end()},6000);
+      synth.speak(u);
+    }catch(e){japFail=3;japStep(g)}
+  }else japT=setTimeout(next,Math.round(2200/st.jr));
+}
+try{synth&&synth.getVoices();synth&&synth.addEventListener&&synth.addEventListener('voiceschanged',()=>{})}catch(e){}
+$('japMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.ja=b.dataset.a==='1';save();mark();run&&st.ja?japStart():japStop()});
+$('japRate').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.jr=+b.dataset.r;save();mark()});
+$('japVoice').addEventListener('click',()=>{st.jv=!st.jv;save();mark();if(run&&st.ja)japStart()});
+$('japMinus').addEventListener('click',()=>{if(jap.c>0){jap.c--;saveJap();showJap()}});
+let japSure=0;$('japReset').addEventListener('click',()=>{const b=$('japReset');if(!japSure){japSure=setTimeout(()=>{japSure=0;b.textContent='आज का जप शून्य करें'},4000);b.textContent='पक्का? फिर दबाएँ';return}clearTimeout(japSure);japSure=0;b.textContent='आज का जप शून्य करें';jap={d:dkey(),c:0};saveJap();showJap()});
+showJap();
+au.addEventListener('ended',()=>{if(run&&st.m&&st.src!=='yt'){au.currentTime=0;au.play().catch(()=>{})}});
 $('set').addEventListener('click',()=>document.body.classList.toggle('open'));
 $('srcs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;musicOff();st.src=b.dataset.src;save();mark();if(st.src==='yt')ytLoad();if(run)musicOn()});
 let ytWant=false;
@@ -172,7 +234,7 @@ function keyUi(){const k=getKey();$('ytKey').style.display=$('keySave').style.di
 $('keySave').addEventListener('click',()=>{const k=$('ytKey').value.trim();if(!k)return;try{localStorage.setItem('eyedot-ytkey',k)}catch(e){}$('ytKey').value='';keyUi();$('ytMsg').textContent='अब गाने का नाम लिखकर खोजें'});
 $('keyChange').addEventListener('click',()=>{try{localStorage.removeItem('eyedot-ytkey')}catch(e){}keyUi();$('ytKey').focus()});
 function ytErr(){$('ytOpen').classList.add('on','hot');$('ytMsg').textContent='ये गाना इस पेज के अंदर नहीं चल पा रहा। लाल बटन "YouTube में चलाएँ" दबाइए।'}
-function ytPlayId(id){st.yt=id;save();$('ytUrl').value='';$('ytOpen').classList.remove('hot');ytLoad();if(ytP&&ytReady){try{ytP.loadVideoById(id);ytP.setVolume(st.v)}catch(e){}}else ytWant=true;document.body.classList.remove('open');if(!st.m){st.m=true;save();mark()}
+function ytPlayId(id){st.yt=id;save();$('ytUrl').value='';$('ytOpen').classList.remove('hot');ytWant=true;ytLoad();ytStart(id,true);document.body.classList.remove('open');if(!st.m){st.m=true;save();mark()}
   msg.textContent='गाना कोने वाले छोटे प्लेयर में चलेगा। न चले तो उसमें ▶ दबाइए, फिर "शुरू करें"';
   setTimeout(()=>{if(!ytReady){document.body.classList.add('open');ytErr()}},8000)}
 async function ytSearch(){const q=$('ytQ').value.trim();if(!q){$('ytQ').focus();return}
