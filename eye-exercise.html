@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>आँखों की फ़ोकस एक्सरसाइज़</title>
-<meta name="claude:search" content="A simple eye focus practice page: a soft green or black dot in the middle of a plain white or pale green screen slowly grows and shrinks, and the viewer follows it with their eyes. It has a start and pause button, slow, medium and fast speeds, a colour choice, an option to play the viewer's own MP3 file or a YouTube link as background music, an elapsed time counter, 5, 10 or 15 minute sessions, and a daily target (4 hours by default) with today's progress saved in the browser. Labels are in Hindi. Also called a zoom in zoom out dot, focus dot or eye exercise timer.">
+<meta name="claude:search" content="A simple eye focus practice page: the letters A to Z one at a time in shuffled or alphabetical order, or a soft green or black dot, in the middle of a plain white or pale green screen slowly grows and shrinks, and the viewer follows it with their eyes. It has a start and pause button, slow, medium and fast speeds, a colour choice, an option to play the viewer's own MP3 file or a YouTube link as background music, an elapsed time counter, 5, 10 or 15 minute sessions, and a daily target (4 hours by default) with today's progress saved in the browser. Labels are in Hindi. Also called a zoom in zoom out dot, focus dot or eye exercise timer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -15,7 +15,9 @@ body[data-c=calm]{--bg:#e3f1e6;--dot:#1f5a36;--line:#cfe3d4}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Hind,"Noto Sans Devanagari",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-tap-highlight-color:transparent}
 #stage{flex:1;display:grid;place-items:center;position:relative;cursor:pointer}
-#dot{width:200px;height:200px;border-radius:50%;background:var(--dot);will-change:transform;transform:scale(.08)}
+#dot{width:200px;height:200px;border-radius:50%;background:var(--dot);will-change:transform;transform:scale(.08);display:grid;place-items:center;color:var(--dot);font-weight:700;line-height:1;font-family:Arial,Helvetica,sans-serif}
+body.abc #dot{background:transparent;border-radius:0}
+#dot span{display:none}body.abc #dot span{display:block}
 #msg{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:var(--soft);font-size:15px;pointer-events:none}
 #time{position:absolute;top:10px;left:0;right:0;text-align:center;color:var(--ink);font-size:20px;font-variant-numeric:tabular-nums;pointer-events:none}
 #today{position:absolute;top:44px;left:0;right:0;text-align:center;color:var(--soft);font-size:15px;padding:0 12px;pointer-events:none}
@@ -52,13 +54,14 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 </head>
 <body>
 <div id="stage" aria-label="डॉट को देखते रहें, रोकने या चलाने के लिए स्क्रीन छुएँ">
-  <div id="dot"></div>
+  <div id="dot"><span id="ltr">A</span></div>
   <div id="time"></div>
   <div id="today"><div id="todayTxt"></div><div id="prog"><i></i></div></div>
   <button id="jap" aria-label="I am thankful गिनें"><b>🙏 I am thankful</b><span id="japTxt"></span></button>
   <div id="msg">शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें</div>
 </div>
 <div id="bar">
+  <div class="grp" id="shapes"><span class="lbl">क्या दिखे</span><button data-sh="mix">अक्षर मिक्स</button><button data-sh="abc">क्रम से A–Z</button><button data-sh="dot">डॉट</button></div>
   <div class="grp" id="colors"><span class="lbl">रंग</span>
     <button data-c="green">हरा डॉट</button><button data-c="black">काला डॉट</button><button data-c="calm">हल्का हरा पीछे</button>
   </div>
@@ -95,7 +98,7 @@ body.src-yt #yt{display:flex}body.src-yt #mp3box{display:none}
 {
 const $=i=>document.getElementById(i);
 const dot=$('dot'),go=$('go'),msg=$('msg'),tm=$('time');
-let st={ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
+let st={sh:'mix',ja:true,jr:1,jv:true,s:6,t:5,g:4,c:'green',m:true,v:40,src:'mp3',yt:''};
 try{Object.assign(st,JSON.parse(localStorage.getItem('eyedot')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('eyedot',JSON.stringify(st))}catch(e){}};
 const au=$('au');let hasSong=false,fadeT=0;
@@ -150,20 +153,25 @@ function showDay(){
   document.querySelector('#prog i').style.width=Math.min(day.sec/goal*100,100)+'%';
 }
 const MIN=.08,MAX=1;
-function size(){const v=Math.min(innerWidth,$('stage').clientHeight||innerHeight);dot.style.width=dot.style.height=Math.round(v*.72)+'px'}
+let li=0;const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+let deck=[],dpos=0,lastL='';
+function shuffle(){const a=ABC.split('');for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}if(a[0]===lastL){const k=1+Math.floor(Math.random()*25);[a[0],a[k]]=[a[k],a[0]]}deck=a;dpos=0}
+function nextLetter(){let L;if(st.sh==='mix'){if(dpos>=deck.length)shuffle();L=deck[dpos++]}else{li=(li+1)%26;L=ABC[li]}lastL=L;$('ltr').textContent=L}
+function firstLetter(){li=0;shuffle();const L=st.sh==='mix'?deck[dpos++]:'A';lastL=L;$('ltr').textContent=L}
+function size(){const v=Math.min(innerWidth,$('stage').clientHeight||innerHeight);dot.style.width=dot.style.height=Math.round(v*.72)+'px';$('ltr').style.fontSize=Math.round(v*.72*.95)+'px'}
 function draw(){const k=(1-Math.cos(phase*2*Math.PI))/2;dot.style.transform='scale('+(MIN+(MAX-MIN)*k).toFixed(4)+')'}
 function fmt(s){s=Math.ceil(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
 function showTime(){tm.innerHTML='हो गया '+fmt(el)+(st.t?'<span>बाकी '+fmt(Math.max(left,0))+'</span>':'')}
 function mark(){
   document.querySelectorAll('#speeds button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.s===st.s));
-  document.body.dataset.c=st.c;
+  document.body.dataset.c=st.c;document.body.classList.toggle('abc',st.sh!=='dot');document.querySelectorAll('#shapes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sh===st.sh));
   $('mus').textContent=st.m?'चालू':'बंद';$('mus').setAttribute('aria-pressed',st.m);$('vol').value=st.v;document.querySelectorAll('#japMode button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.a==='1')===!!st.ja));document.querySelectorAll('#japRate button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===st.jr));$('japVoice').textContent=st.jv?'🔊 बोलकर गिने':'🔇 चुपचाप गिने';$('japVoice').setAttribute('aria-pressed',!!st.jv);document.body.classList.toggle('src-yt',st.src==='yt');document.querySelectorAll('#srcs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.src===st.src));$('ytUrl').value=st.yt||'';$('tgt').value=st.g;$('vol').disabled=!st.m;
   document.querySelectorAll('#colors button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===st.c));
   document.querySelectorAll('#timers button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.t===st.t));
 }
 function tick(now){
   const dt=Math.min((now-last)/1000,.1);last=now;
-  phase=(phase+dt/st.s)%1;draw();el+=dt;day.sec+=dt;if(now-lastSave>3000){lastSave=now;saveDay();showDay()}
+  {const np=phase+dt/st.s;if(np>=1)nextLetter();phase=np%1}draw();el+=dt;day.sec+=dt;if(now-lastSave>3000){lastSave=now;saveDay();showDay()}
   if(st.t)left-=dt;showTime();if(st.t&&left<=0)return finish();
   raf=requestAnimationFrame(tick);
 }
@@ -183,13 +191,14 @@ function finish(){
   go.textContent='▶ फिर से करें';msg.textContent='सत्र पूरा हुआ। अगले सत्र से पहले एक मिनट आँखें बंद करके आराम दें';
   document.body.classList.remove('focus');
 }
-function reset(){cancelAnimationFrame(raf);run=false;musicOff();if(typeof japStop==='function')japStop();phase=0;draw();left=st.t*60;el=0;showTime();go.textContent='▶ शुरू करें';msg.textContent='शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें';document.body.classList.remove('focus')}
+function reset(){cancelAnimationFrame(raf);run=false;musicOff();if(typeof japStop==='function')japStop();firstLetter();phase=0;draw();left=st.t*60;el=0;showTime();go.textContent='▶ शुरू करें';msg.textContent='शुरू करें दबाएँ और डॉट पर नज़र टिकाए रखें';document.body.classList.remove('focus')}
 go.addEventListener('click',()=>run?pause():start());
 $('stage').addEventListener('click',()=>run?pause():start());
 $('speeds').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.s=+b.dataset.s;save();mark()});
 $('colors').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.c=b.dataset.c;save();mark()});
 $('mus').addEventListener('click',()=>{st.m=!st.m;save();mark();st.m&&run?musicOn():musicOff()});
 $('pick').addEventListener('click',()=>$('file').click());
+$('shapes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.sh=b.dataset.sh;save();mark();firstLetter()});
 let jap={d:dkey(),c:0};
 try{const x=JSON.parse(localStorage.getItem('eyedot-jap')||'{}');if(x.d===dkey())jap=Object.assign(jap,x)}catch(e){}
 const saveJap=()=>{try{localStorage.setItem('eyedot-jap',JSON.stringify(jap))}catch(e){}};
@@ -266,7 +275,7 @@ addEventListener('keydown',e=>{if(e.code==='Space'&&e.target===document.body){e.
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&run)pause()});
 new ResizeObserver(size).observe($('stage'));
 if(![0,5,10,15].includes(st.t))st.t=5;
-size();mark();left=st.t*60;showTime();showDay();draw();
+firstLetter();size();mark();left=st.t*60;showTime();showDay();draw();
 addEventListener('pagehide',saveDay);
 if(st.src==='yt')ytLoad();
 keyUi();
