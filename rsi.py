@@ -1,6 +1,7 @@
 # RSI zone scanner (same rule as the "RSI ज़ोन" tab) on Delta India perpetuals -> Telegram.
 # BUY : 1D and 1W RSI14 > 50, and 4h RSI14 crosses UP through 40 on the latest closed 4h candle.
 # SELL: 1D and 1W RSI14 < 50, and 4h RSI14 crosses DOWN through 60 on the latest closed 4h candle.
+# Filter: daily ADX14 > RSI_ADX_MIN (default 25, 0 = off).
 # Stop: 3x ATR14 (4h) trailing. On the VM with AUTO_TRADE=1 it also calls trader.py (dry run unless DRY_RUN=0).
 import datetime, os, time
 import scan as S
@@ -69,6 +70,8 @@ def main():
             if up_x and r1d > TREND and r1w > TREND: side = "BUY"
             elif dn_x and r1d < TREND and r1w < TREND: side = "SELL"
             else: continue
+            if not BT.adx_ok(d):
+                print("ADX filter skip", sym); continue   # daily ADX14 must be above RSI_ADX_MIN (default 25)
             A = S.atr(b)
             if not A: continue
             px = float(x.get("mark_price") or x.get("close") or b[-1]["c"])

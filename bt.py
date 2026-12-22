@@ -1,5 +1,5 @@
 # 1-year backtest for the RSI-zone and GFS strategies on one Delta India coin.
-# Same entry rules as rsi.py / gfs.py, exit by the strategy's own ATR trailing stop.
+# Same entry rules as rsi.py (incl. daily ADX filter) / gfs.py, exit by the strategy's own ATR trailing stop.
 # Results are cached per coin per day in bt_cache.json, so cron runs stay fast.
 #   python bt.py rsi BTCUSD     or     python bt.py gfs ETHUSD
 import datetime, json, os, sys, time, urllib.parse
@@ -53,6 +53,33 @@ def atr_series(c, n=14):
         a = (a * (n - 1) + tr(i)) / n; out[i] = a
     return out
 
+RSI_ADX_MIN = float(os.environ.get("RSI_ADX_MIN", "25"))   # daily ADX14 must be above this (0 = off)
+
+def adx(c, n=14):
+    if len(c) < 2 * n + 1: return None
+    trs, pdm, mdm = [], [], []
+    for i in range(1, len(c)):
+        h, l, pc = c[i]["h"], c[i]["l"], c[i-1]["c"]
+        up, dn = h - c[i-1]["h"], c[i-1]["l"] - l
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+    tr, p, m = sum(trs[:n]), sum(pdm[:n]), sum(mdm[:n])
+    dxs = []
+    for i in range(n, len(trs) + 1):
+        if i > n:
+            tr = tr - tr / n + trs[i-1]; p = p - p / n + pdm[i-1]; m = m - m / n + mdm[i-1]
+        pdi = 100 * p / tr if tr else 0; mdi = 100 * m / tr if tr else 0
+        dxs.append(100 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0)
+    a = sum(dxs[:n]) / n
+    for v in dxs[n:]: a = (a * (n - 1) + v) / n
+    return a
+
+def adx_ok(daily):
+    if RSI_ADX_MIN <= 0: return True
+    a = adx(daily[-500:])
+    return a is not None and a > RSI_ADX_MIN
+
 def group(daily, key):
     out, cur = [], None
     for c in daily:
@@ -87,7 +114,6 @@ def summary(trades):
 
 def daily_maps(d):
     """For each closed day index: (day close time, D RSI, W RSI, M RSI, ADX)."""
-    import gfs as G  # for adx()
     rows = []
     closes = [x["c"] for x in d]
     rd = rsi_series(closes)
@@ -97,7 +123,7 @@ def daily_maps(d):
         mo = group(upto, lambda t: (t.year, t.month))
         rm = rsi_last(mo) if len(mo) >= 15 else None
         rows.append((d[k]["t"] + 86400, rd[k], rw, rm, upto))
-    return rows, G.adx
+    return rows, adx
 
 def day_index(rows, t):
     """Index of the last day closed at or before time t."""
@@ -116,7 +142,7 @@ def bt_rsi(sym):
     rows, _ = daily_maps(d)
     s4 = rsi_series([x["c"] for x in b]); A = atr_series(b)
     t0 = b[-1]["t"] - DAYS * 86400
-    sig = {}
+    sig, adx_cache = {}, {}
     for i in range(1, len(b)):
         if b[i]["t"] < t0 or s4[i] is None or s4[i-1] is None or A[i] is None: continue
         up = s4[i-1] < R.BUY_X <= s4[i]; dn = s4[i-1] > R.SELL_X >= s4[i]
@@ -125,8 +151,12 @@ def bt_rsi(sym):
         if k < 0: continue
         r1d, r1w = rows[k][1], rows[k][2]
         if r1d is None or r1w is None: continue
-        if up and r1d > R.TREND and r1w > R.TREND: sig[i] = ("L", S.ATR_MULT * A[i])
-        elif dn and r1d < R.TREND and r1w < R.TREND: sig[i] = ("S", S.ATR_MULT * A[i])
+        if up and r1d > R.TREND and r1w > R.TREND: side = "L"
+        elif dn and r1d < R.TREND and r1w < R.TREND: side = "S"
+        else: continue
+        if k not in adx_cache: adx_cache[k] = adx_ok(rows[k][4])
+        if not adx_cache[k]: continue   # daily trend must be strong
+        sig[i] = (side, S.ATR_MULT * A[i])
     return summary(simulate([x for x in b], sig))
 
 def bt_gfs(sym):
