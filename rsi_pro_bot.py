@@ -1,15 +1,14 @@
 # RSI प्रो बॉट: sirf RSI. 1m, 3m, 5m, 10m, 15m, 30m, 1h, 4h, din, hafta, mahina, sab ka RSI14.
 # gfs_bot.py se alag: apni state, apna cron, apna switch. Paper trade jab tak RSIP_LIVE=1 na ho.
 #
-# Trade kisi bhi time frame par: 1m, 3m, 5m, 15m, 1h, 4h. Har entry time frame ke upar ke time frame us ka
-# "setup", "trend" aur "disha" (bias) dekhte hain (table ENTRY neeche). Poori jaanch, sab RSI se:
-#   Haalat: ADX14 (regime time frame) >= 25 trend, <= 20 choppy, beech mein trade nahi.
-#   Trend, long - zaroori: trend TF ka RSI > 50, disha TF ka RSI > 50, entry TF ka RSI 40 ko neeche se kaate.
-#     Score: setup TF pullback (<= 45), entry RSI apne 9-avg se upar, RSI ka jhukav upar (3 candle),
-#            doosra setup TF > 40.  Bonus: bullish divergence (bhaav neecha, RSI ooncha) dikhe to likha jata hai.
-#   Choppy, long - zaroori: trend TF RSI 40-60, disha TF > 40, entry RSI 30 ko kaate.
-#     Score: setup TF <= 40, entry RSI 9-avg se upar, jhukav upar, setup TF max <= 50.
-#   Short ulta. Trade tabhi jab zaroori sab ✓ aur score >= RSIP_MIN_SCORE (75%).
+# Trade kisi bhi time frame par: 1m, 3m, 5m, 15m, 1h, 4h. Disha MULTI TIME FRAME se:
+#   entry TF se upar ke SAB time frame (jaise 1m ke liye 10m, 15m, 30m, 1h, 4h, din, hafta, mahina) ek hi taraf:
+#   long = sab ka RSI 50 se upar, aur din/hafta/mahina 50 se kam se kam 3 upar. Sirf turant upar ke 1-2 TF
+#   (setup) mein pullback chalta hai. BTC ka din RSI ulta (long ke liye 45 se neeche) ho to bhi trade nahi.
+#   Haalat (ADX14): trend mein entry TF ka RSI pehle 40 tak gire (pullback) phir 50 ke upar wapas aaye = entry.
+#     choppy mein entry TF RSI 30 ko neeche se kaate, par sirf badi disha ki taraf.
+#   Score: setup TF mud rahe, entry RSI apne 9-avg se upar, jhukav, din/hafte RSI ka jhukav, beech ke TF mazboot.
+#   Short ulta. Fees + fislan stop ka 25% se zyada khaye (bahut paas stop) to trade nahi.
 # Phir usi waqt TAAZA backtest: wahi niyam, usi coin aur usi time frame par, haal ke data par
 #   (1m: 4 din, 3m: 8, 5m: 14, 15m: 40, 1h: 120, 4h: 400 din). Kam se kam 6 trade aur fees ke baad fayda, tabhi trade.
 # Stop loss = 2 x ATR14 (entry TF). Target bot khud tay karta hai (rr_pick): haalat, score, divergence se ek andaaza,
@@ -53,7 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 F_STATE, F_PAR = os.path.join(HERE, "rsip_state.json"), os.path.join(HERE, "rsip_params.json")
 F_JOUR, F_LOG = os.path.join(HERE, "rsip_journal.jsonl"), os.path.join(HERE, "rsip_changes.log")
 F_DAILY = os.path.join(HERE, "rsip_daily.json")
-DEF = dict(adx_tr=25, adx_ch=20, pb=45, tL=40, cL=30)
+DEF = dict(adx_tr=25, adx_ch=20, pb=45, tL=40, cL=30, nb=3)
 BNAME = {"TU": "ट्रेंड ऊपर", "TD": "ट्रेंड नीचे", "CL": "चॉपी, नीचे से", "CS": "चॉपी, ऊपर से"}
 SEC = {"1m": 60, "3m": 180, "5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
 HN = {"1m": "1 मिनट", "3m": "3 मिनट", "5m": "5 मिनट", "10m": "10 मिनट", "15m": "15 मिनट", "30m": "30 मिनट",
@@ -70,7 +69,8 @@ for _k in ENTRY: ENTRY[_k]["look"] = int(E("RSIP_LOOK_" + _k.upper(), str(ENTRY[
 TFS_ON = [k for k in E("RSIP_TFS", "1m,3m,5m,15m,1h,4h").replace(" ", "").split(",") if k in ENTRY]
 LEV = int(float(E("RSIP_LEVERAGE", "10")))
 LIQ_MAX = float(E("RSIP_MAX_STOP_PCT", str(70.0 / LEV))) / 100     # stop itna door ho to trade nahi (10x par 7%)
-MAX_MARGIN = float(E("RSIP_MAX_MARGIN_USD", "10"))                 # ek trade par zyada se zyada margin
+MAX_MARGIN = float(E("RSIP_MAX_MARGIN_USD", "10"))
+COST_MAX = float(E("RSIP_MAX_COST_SHARE", "0.25"))  # fees+fislan stop ke itne hisse se zyada ho to trade nahi                 # ek trade par zyada se zyada margin
 NAN = float("nan"); fin = G.fin
 
 def params():
@@ -138,15 +138,19 @@ def dwm_groups(cd):
     return D, W, M
 
 
-def prepare(c, ek, cd):
-    """c = entry-TF candles. RSI of every TF >= entry built from c, D/W/M from daily, ATR(entry), ADX(regime TF),
-    RSI 9-avg of the entry TF."""
+def prepare(c, ek, cd, bd=None):
+    """c = entry-TF candles. RSI (aur uska jhukav) har TF ka jo entry se bada hai, c se; D/W/M daily se;
+    ATR(entry), ADX(regime TF), entry RSI ka 9-avg, aur BTC ka din RSI (bazaar ki disha) agar bd diya."""
     step = SEC[ek]; f = {"_step": step, "_ek": ek}
-    for k, s in SEC.items():
-        if s < step or s % step: continue
-        gs = [dict(x, end=x["t"] + step) for x in c] if s == step else agg(c, s, step)
-        f[k] = onto(c, step, gs, series(gs, "rsi"))
-    for k, gs in zip(("D", "W", "M"), dwm_groups(cd)): f[k] = onto(c, step, gs, series(gs, "rsi"))
+    def put(k, gs):
+        v = series(gs, "rsi"); f[k] = onto(c, step, gs, v)
+        f["s_" + k] = onto(c, step, gs, [v[j] - v[j - 3] if j >= 3 and fin(v[j]) and fin(v[j - 3]) else NAN for j in range(len(v))])
+    for k, s_ in SEC.items():
+        if s_ < step or s_ % step: continue
+        put(k, [dict(x, end=x["t"] + step) for x in c] if s_ == step else agg(c, s_, step))
+    for k, gs in zip(("D", "W", "M"), dwm_groups(cd)): put(k, gs)
+    if bd:
+        gb = dwm_groups(bd)[0]; f["mD"] = onto(c, step, gb, series(gb, "rsi"))
     f["atr"] = series(c, "atr")
     ak = ENTRY[ek]["adx"]
     ga = [dict(x, end=x["t"] + G.D) for x in cd] if ak == "D" else agg(c, SEC[ak], step)
@@ -168,66 +172,71 @@ def diverg(c, r, i, up):
     j1 = max(a, key=lambda k: c[k]["h"]); j2 = max(b, key=lambda k: c[k]["h"])
     return fin(r[j1]) and fin(r[j2]) and c[j2]["h"] > c[j1]["h"] and r[j2] < r[j1]
 
+ORDER = ["1m", "3m", "5m", "10m", "15m", "30m", "1h", "4h", "D", "W", "M"]
+
 def analyze(c, f, i, P):
-    """(side, bucket, checks, passed, total) or None. checks = [(text, ok, required)]"""
+    """Multi time frame: entry TF se upar ke SAB time frame ek hi disha mein hon, tabhi trade.
+    (side, bucket, checks, passed, total) or None. checks = [(text, ok, required)]"""
     ek = f["_ek"]; e = ENTRY[ek]
-    if i < 3: return None
+    if i < 12: return None
     g = lambda k, j=i: f[k][j] if k in f else NAN
     er, ep, adx, sm = g(ek), g(ek, i - 1), g("adx"), g("sma")
-    tr = [(k, g(k)) for k in e["trend"]]; bi = [(k, g(k)) for k in e["bias"] if fin(g(k))]; se = [(k, g(k)) for k in e["setup"]]
-    if not (fin(er) and fin(ep) and fin(adx) and bi and all(fin(v) for _, v in tr + se)): return None
+    free = set(e["setup"])                                    # turant upar wale 1-2 TF: inmein pullback chalega
+    lad = [(k, g(k)) for k in ORDER[ORDER.index(ek) + 1:] if k not in free and fin(g(k))]
+    se = [(k, g(k)) for k in e["setup"] if fin(g(k))]
+    if not (fin(er) and fin(ep) and fin(adx) and se and any(k == "D" for k, _ in lad) and len(lad) >= 3): return None
     t = lambda lst: ", ".join("%s %.0f" % (HN[k], v) for k, v in lst)
-    slope = er - g(ek, i - 3)
-    out = []
-    if adx >= P["adx_tr"]:
-        for side, up in (("L", True), ("S", False)):
-            gt = (lambda v, x: v > x) if up else (lambda v, x: v < 100 - x)
-            lv = P["tL"] if up else 100 - P["tL"]
-            cross = (ep < lv <= er) if up else (ep > lv >= er)
-            ch = [("हालत ट्रेंड: %s ADX %.0f >= %g" % (HN[e["adx"]], adx, P["adx_tr"]), True, True),
-                  ("ट्रेंड (%s) %s 50" % (t(tr), ">" if up else "<"), all(gt(v, 50) for _, v in tr), True),
-                  ("दिशा (%s) %s 50" % (t(bi), ">" if up else "<"), all(gt(v, 50) for _, v in bi), True),
-                  ("%s RSI %.0f→%.0f ने %g पार किया" % (HN[ek], ep, er, lv), cross, True),
-                  ("सेटअप पुलबैक (%s) %s %g" % (t(se), "<=" if up else ">=", P["pb"] if up else 100 - P["pb"]),
-                   (min(v for _, v in se) <= P["pb"]) if up else (max(v for _, v in se) >= 100 - P["pb"]), False),
-                  ("%s RSI अपने 9-औसत %s %s" % (HN[ek], ("%.0f" % sm) if fin(sm) else "–", "से ऊपर" if up else "से नीचे"), (fin(sm) and (er > sm if up else er < sm)), False),
-                  ("RSI का झुकाव %+.0f (3 कैंडल)" % slope, slope > 0 if up else slope < 0, False),
-                  ("बड़ा सेटअप %s %s" % (t(se[-1:]), "> 40" if up else "< 60"), (se[-1][1] > 40) if up else (se[-1][1] < 60), False)]
-            out.append((side, "TU" if up else "TD", ch, up))
-    elif adx <= P["adx_ch"]:
-        for side, up in (("L", True), ("S", False)):
+    win = [x for x in f[ek][i - 11:i + 1] if fin(x)]; lo, hi = min(win), max(win)
+    slope = er - g(ek, i - 3); mk = g("mD"); nb = P["nb"]
+    if adx >= P["adx_tr"]: reg = "T"
+    elif adx <= P["adx_ch"]: reg = "C"
+    else: return None
+    for side, up in (("L", True), ("S", False)):
+        sg = 1 if up else -1
+        agree = all(sg * (v - 50) > 0 for _, v in lad)
+        top = [(k, v) for k, v in lad if k in ("D", "W", "M")]
+        strong = all(sg * (v - 50) >= nb for _, v in top)
+        if reg == "T":
+            dip = (lo <= P["tL"]) if up else (hi >= 100 - P["tL"])
+            cross = (ep < 50 <= er) if up else (ep > 50 >= er)
+            trig = ("%s RSI %s %g तक गया, अब 50 %s पार किया (%.0f→%.0f)" % (HN[ek], "नीचे" if up else "ऊपर", P["tL"] if up else 100 - P["tL"],
+                    "ऊपर" if up else "नीचे", ep, er), dip and cross)
+        else:
             lv = P["cL"] if up else 100 - P["cL"]
-            cross = (ep < lv <= er) if up else (ep > lv >= er)
-            ch = [("हालत चॉपी: %s ADX %.0f <= %g" % (HN[e["adx"]], adx, P["adx_ch"]), True, True),
-                  ("ट्रेंड (%s) 40-60 में" % t(tr[:1]), 40 <= tr[0][1] <= 60, True),
-                  ("दिशा (%s) %s" % (t(bi[:1]), "> 40" if up else "< 60"), (bi[0][1] > 40) if up else (bi[0][1] < 60), True),
-                  ("%s RSI %.0f→%.0f ने %g पार किया" % (HN[ek], ep, er, lv), cross, True),
-                  ("सेटअप (%s) %s" % (t(se[:1]), "<= 40" if up else ">= 60"), (se[0][1] <= 40) if up else (se[0][1] >= 60), False),
-                  ("%s RSI अपने 9-औसत %s %s" % (HN[ek], ("%.0f" % sm) if fin(sm) else "–", "से ऊपर" if up else "से नीचे"), (fin(sm) and (er > sm if up else er < sm)), False),
-                  ("RSI का झुकाव %+.0f (3 कैंडल)" % slope, slope > 0 if up else slope < 0, False),
-                  ("सेटअप में ज़्यादा से ज़्यादा %s" % ("<= 50" if up else ">= 50"), (max(v for _, v in se) <= 50) if up else (min(v for _, v in se) >= 50), False)]
-            out.append((side, "CL" if up else "CS", ch, up))
-    for side, b, ch, up in out:
+            trig = ("%s RSI ने %g %s पार किया (%.0f→%.0f)" % (HN[ek], lv, "ऊपर" if up else "नीचे", ep, er), (ep < lv <= er) if up else (ep > lv >= er))
+        ch = [(("हालत ट्रेंड: %s ADX %.0f" if reg == "T" else "हालत चॉपी: %s ADX %.0f") % (HN[e["adx"]], adx), True, True),
+              ("ऊपर के सब टाइमफ़्रेम %s: %s" % ("ऊपर (50 से ऊपर)" if up else "नीचे (50 से नीचे)", t(lad)), agree, True),
+              ("बड़े टाइमफ़्रेम पक्के, 50 से %g दूर: %s" % (nb, t(top)), strong, True),
+              trig[:1] + (trig[1], True)]
+        if fin(mk): ch.append(("बाज़ार (BTC दिन RSI %.0f) उल्टा नहीं" % mk, (mk > 45) if up else (mk < 55), True))
+        sD, sW = g("s_D"), g("s_W")
+        ch += [("सेटअप (%s) मुड़ रहा %s" % (t(se), "ऊपर" if up else "नीचे"), all(fin(g("s_" + k)) and sg * g("s_" + k) > 0 for k, _ in se), False),
+               ("%s RSI अपने 9-औसत %s %s" % (HN[ek], ("%.0f" % sm) if fin(sm) else "–", "से ऊपर" if up else "से नीचे"), bool(fin(sm) and sg * (er - sm) > 0), False),
+               ("%s RSI का झुकाव %+.0f" % (HN[ek], slope), sg * slope > 0, False),
+               ("दिन RSI का झुकाव %s" % ("%+.0f" % sD if fin(sD) else "–"), bool(fin(sD) and sg * sD >= 0), False),
+               ("हफ़्ते RSI का झुकाव %s" % ("%+.0f" % sW if fin(sW) else "–"), bool(fin(sW) and sg * sW >= 0), False),
+               ("बीच के टाइमफ़्रेम मज़बूत (50 से 5+ दूर)", all(sg * (v - 50) >= 5 for k, v in lad if k not in ("D", "W", "M")), False)]
         if not all(x[1] for x in ch if x[2]): continue
         opt = [x for x in ch if not x[2]]; p = sum(1 for x in opt if x[1])
         if p / len(opt) < MIN_SCORE: continue
         if diverg(c, f[ek], i, up): ch.append(("बोनस: %s डाइवर्जेंस (भाव और RSI उल्टे)" % ("बुलिश" if up else "बेयरिश"), True, False))
-        return side, b, ch, p, len(opt)
+        return side, ("TU" if up else "TD") if reg == "T" else ("CL" if up else "CS"), ch, p, len(opt)
     return None
 
 def rr_guess(a):
-    """Analysis se target ka andaaza: trend mein bada, choppy mein chhota, poora score/divergence par thoda aur."""
+    """Target ka andaaza: trend mein 2.5, choppy mein 2.1, poora score/divergence par thoda aur, 3 tak."""
     s, b, ch, p, tot = a
-    base = 3.0 if b in ("TU", "TD") else 2.3
-    base += max(0.0, min(0.5, 0.5 * (p / tot - 0.75) / 0.25))
-    if any(t.startswith("बोनस") for t, _, _ in ch): base += 0.3
-    return round(max(RR_MIN, base), 1)
+    base = 2.5 if b in ("TU", "TD") else RR_MIN
+    if p == tot: base += 0.3
+    if any(t.startswith("बोनस") for t, _, _ in ch): base += 0.2
+    return round(max(RR_MIN, min(3.0, base)), 1)
 
 def plan(px, atr, cv, side, rr):
     """SL/TP and size: loss at the stop, both fees + slippage included, at most MAX_LOSS. (n, sl, tp, loss, why)"""
     sd = SL_ATR * atr
     if not (px > 0 and sd > 0 and cv > 0): return 0, 0, 0, 0, "भाव/कॉन्ट्रैक्ट की जानकारी नहीं"
     if sd / px >= LIQ_MAX: return 0, 0, 0, 0, "स्टॉप %.1f%% दूर, %dx पर लिक्विडेशन के पास" % (100 * sd / px, LEV)
+    if 2 * px * (FEE + SLIP) > COST_MAX * sd: return 0, 0, 0, 0, "स्टॉप बहुत पास: फ़ीस स्टॉप का %.0f%% खा जाती" % (100 * 2 * px * (FEE + SLIP) / sd)
     per = cv * (sd + 2 * px * (FEE + SLIP))
     n = int(math.floor(MAX_LOSS / per + 1e-9))
     if n < 1: return 0, 0, 0, 0, "1 कॉन्ट्रैक्ट पर ही नुकसान $%.2f, सीमा $%.2f" % (per, MAX_LOSS)
@@ -291,7 +300,7 @@ def quick_trigger(sym, ek, P, bnd):
     if len(c) < 60 or c[-1]["t"] + st != bnd: return False
     r = series(c, "rsi"); p, x = r[-2], r[-1]
     if not (fin(p) and fin(x)): return False
-    lv = [P["tL"], P["cL"]]
+    lv = [50, P["cL"]]
     return any(p < l <= x for l in lv) or any(p > 100 - l >= x for l in lv)
 
 def opp_score(a, fr):
@@ -315,6 +324,8 @@ def bt():
     grid = [dict(P, tL=P["tL"] + a, cL=P["cL"] + b) for a in (-5, 0, 5) for b in (-5, 0, 5)]
     key = lambda q: "%g/%g" % (q["tL"], q["cL"]); cur = key(P)
     R = {ek: {} for ek in ENTRY}; t0 = time.time()
+    try: btcd = daily("BTCUSD")
+    except Exception: btcd = None
     for k, x in enumerate(coins):
         try: cd = daily(x["sym"])
         except Exception as ex: print(x["sym"], ex); continue
@@ -322,7 +333,7 @@ def bt():
             try:
                 c = load(x["sym"], ek, cache=False)
                 if len(c) < 300: continue
-                f = prepare(c, ek, cd); split = c[0]["t"] + 0.6 * (c[-1]["t"] - c[0]["t"])
+                f = prepare(c, ek, cd, btcd); split = c[0]["t"] + 0.6 * (c[-1]["t"] - c[0]["t"])
                 R[ek][x["sym"]] = {key(q): run(c, f, q, x["cv"], split) for q in grid}
             except Exception as ex: print(x["sym"], ek, ex)
         print("bt %d/%d, %.0f min" % (k + 1, len(coins), (time.time() - t0) / 60), flush=True)
@@ -494,6 +505,8 @@ def main(report=False, force_tf=None):
     prods = {x["sym"]: x for x in coins}
     st = G.jload(F_STATE, {}); gfs = G.jload(G.STATE, {}); dc = G.jload(F_DAILY, {})
     msgs = check_open(st, prods, report)
+    try: btcd = daily("BTCUSD", dc)
+    except Exception: btcd = None
     if not report: G.jsave(F_STATE, st)
     dl = today_loss(); free = MAX_OPEN - len(st)
     if dl <= -DAY_LOSS:
@@ -510,10 +523,10 @@ def main(report=False, force_tf=None):
         try:
             c = load(x["sym"], ek)
             if len(c) < 300 or c[-1]["t"] + SEC[ek] != bnd: continue
-            f = prepare(c, ek, daily(x["sym"], dc)); i = len(c) - 1
+            f = prepare(c, ek, daily(x["sym"], dc), btcd); i = len(c) - 1
             a = analyze(c, f, i, P)
             if not a or paused.get(a[1], 0) > now: continue
-            g = rr_guess(a); tries = sorted(set([g, max(RR_MIN, round(g - 0.6, 1)), round(g + 1, 1)]))
+            g = rr_guess(a); tries = sorted(set([RR_MIN, g]))
             frs = {r: run(c, f, P, x["cv"], upto=i, rr=r) for r in tries}   # isi coin + TF, haal ke din, aaj ki candle chhod kar
             ok = {r: v for r, v in frs.items() if v["n"] >= MIN_TR and v["net"] > 0}
             if not ok:
