@@ -1,9 +1,11 @@
 # RSI zone scanner (same rule as the "RSI ज़ोन" tab) on Delta India perpetuals -> Telegram.
 # BUY : 1D and 1W RSI14 > 50, and 4h RSI14 crosses UP through 40 on the latest closed 4h candle.
 # SELL: 1D and 1W RSI14 < 50, and 4h RSI14 crosses DOWN through 60 on the latest closed 4h candle.
-# Stop: 3x ATR14 (4h) trailing. Signals only, places no trades.
+# Stop: 3x ATR14 (4h) trailing. On the VM with AUTO_TRADE=1 it also calls trader.py (dry run unless DRY_RUN=0).
 import datetime, os, time
 import scan as S
+import trader as T
+import bt as BT
 
 S.STEP["4h"] = 14400
 TREND = float(os.environ.get("TREND_LEVEL", "50"))
@@ -48,7 +50,7 @@ def main():
         print("products failed", e)
     tick = S.get(S.DELTA + "/v2/tickers?contract_types=perpetual_futures").get("result") or []
     coins = [x for x in tick if float(x.get("turnover_usd") or 0) >= S.MIN_VOL]
-    alerts, ob, osd, errs = [], [], [], 0
+    alerts, ob, osd, errs, trades, bt_fail = [], [], [], 0, [], []
     for x in coins:
         sym = x["symbol"]
         try:
@@ -87,16 +89,26 @@ def main():
                 ct = int(pos_usd / px / cv)
                 msg += (", करीब %d कॉन्ट्रैक्ट" % ct) if ct >= 1 else ", 1 कॉन्ट्रैक्ट से कम"
             if capped: msg += "\n(2x लीवरेज की सीमा ₹%d पर रोका, असली जोखिम करीब ₹%d)" % (CAP_INR, CAP_INR * risk)
+            res = BT.result("RSI", sym)
+            if not BT.passes(res):
+                bt_fail.append("%s (%s)" % (sym, BT.text(res).replace("1 साल का बैकटेस्ट: ", "")))
+                print("backtest filter skip", sym, res); continue
+            msg += "\n" + BT.text(res) + ", पास (जीत %.0f%% से ऊपर)" % BT.MIN_WIN
             msg += "\nये सिर्फ़ सिग्नल है, फ़ैसला आपका।"
             alerts.append(msg)
+            trades.append((sym, "buy" if side == "BUY" else "sell", px, amt))
         except Exception as ex:
             errs += 1; print(sym, ex)
         time.sleep(0.15)
     for a in alerts: S.send(a)
+    for t in trades:
+        try: T.maybe_trade(*t, strategy="RSI")
+        except Exception as ex: S.send("ऑटो ट्रेड में दिक्कत %s: %s" % (t[0], str(ex)[:200]))
     if S.MANUAL:
         msg = "RSI स्कैनर ठीक चल रहा है। %d कॉइन देखे, %d नए सिग्नल, %d पढ़ नहीं पाए।" % (len(coins), len(alerts), errs)
         if ob: msg += "\n4 घंटे पर ओवरबॉट (70+): " + ", ".join(ob[:20])
         if osd: msg += "\n4 घंटे पर ओवरसोल्ड (30 या नीचे): " + ", ".join(osd[:20])
+        if bt_fail: msg += "\nबैकटेस्ट में फ़ेल, अलर्ट नहीं भेजा:\n" + "\n".join(bt_fail)
         S.send(msg)
 
 if __name__ == "__main__":
