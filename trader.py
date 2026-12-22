@@ -135,13 +135,13 @@ def maybe_trade(sym, side, price, trail, strategy):
     for _ in range(2):
         try:
             order(pid, exit_side, filled, stop_order_type="stop_loss_order", trail_amount=ta,
-                  stop_trigger_method="mark_price", reduce_only="true")
+                  stop_trigger_method="mark_price", reduce_only=True)
             stop_ok = True; break
         except Exception as e:
             err = str(e)[:200]; time.sleep(2)
     if not stop_ok:
         try:
-            order(pid, exit_side, filled, reduce_only="true")
+            order(pid, exit_side, filled, reduce_only=True)
             S.send("ज़रूरी: %s पर ट्रेलिंग स्टॉप नहीं लग पाया, इसलिए पोज़िशन तुरंत बंद कर दी।\n%s" % (sym, err))
         except Exception as e:
             S.send("बहुत ज़रूरी: %s पर ट्रेलिंग स्टॉप नहीं लगा और पोज़िशन बंद भी नहीं हुई। Delta ऐप में अभी खुद बंद करें।\n%s" % (sym, str(e)[:200]))

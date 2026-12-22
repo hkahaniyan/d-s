@@ -13,7 +13,7 @@
 # Keys come only from .env (DELTA_API_KEY / DELTA_API_SECRET), never printed.
 #
 #   python gfs_bot.py          -> normal run (cron, every 4 hours just after the 4h candle closes)
-#   python gfs_bot.py report   -> same run + a summary message on Telegram
+#   python gfs_bot.py report   -> summary on Telegram only (reads, never places an order)
 #   python gfs_bot.py bt       -> redo the 1-year backtest now and print the pass list
 import json, math, os, sys, time, urllib.parse
 import scan as S
@@ -36,6 +36,7 @@ MAX_MARGIN = float(E("GFS_MAX_MARGIN_USD", "10"))  # per trade
 MAX_OPEN = int(E("GFS_MAX_OPEN", "5"))             # trades open at the same time
 BT_DAYS = int(E("GFS_BT_DAYS", "365"))
 BT_MIN_TRADES = int(E("GFS_BT_MIN_TRADES", "5"))
+ENTRY_WIN = int(E("GFS_ENTRY_WINDOW_MIN", "30")) * 60   # enter only this soon after the 4h candle closed (backtest enters at the next open)
 ON, DRY = T.ON, T.DRY
 
 D, H4 = 86400, 4 * 3600
@@ -247,6 +248,37 @@ def bt_line(r):
     return "1 साल का बैकटेस्ट (इसी नियम से, $%g जोखिम): %d ट्रेड, जीत %.0f%%, फ़ीस के बाद $%.2f" % (RISK, r["n"], r["win"], r["net"])
 
 # ---------- trading ----------
+def res(j):
+    if isinstance(j, dict) and j.get("success") is False:
+        raise RuntimeError("Delta: " + json.dumps(j.get("error"))[:200])
+    return (j or {}).get("result")
+
+def stops(pid):
+    """Open (untriggered) stop orders on this product."""
+    r = res(T.api("GET", "/v2/orders", {"product_ids": str(pid), "states": "open,pending"})) or []
+    return [o for o in r if o.get("stop_order_type") == "stop_loss_order" and int(o.get("product_id") or pid) == pid]
+
+def place_stop(pid, ex_side, size, trail):
+    """Trailing stop, then read it back from Delta. True only if Delta shows it."""
+    ta = str(-trail) if ex_side == "sell" else str(trail)   # Delta: negative trail for a sell stop
+    err = ""
+    for _ in range(2):
+        try:
+            res(T.api("POST", "/v2/orders", data={"product_id": pid, "size": int(size), "side": ex_side, "order_type": "market_order",
+                       "stop_order_type": "stop_loss_order", "trail_amount": ta, "stop_trigger_method": "mark_price", "reduce_only": True}))
+        except Exception as e:
+            err = str(e)[:200]
+        time.sleep(2)
+        try:
+            if stops(pid): return True, ""
+        except Exception as e:
+            err = err or str(e)[:200]
+        err = err or "Delta ने ऑर्डर लिया पर स्टॉप ऑर्डर की लिस्ट में नहीं दिखा"
+    return False, err
+
+def close_now(pid, ex_side, size):
+    res(T.api("POST", "/v2/orders", data={"product_id": pid, "size": int(size), "side": ex_side, "order_type": "market_order", "reduce_only": True}))
+
 def check_open(st, prods):
     """Paper trades: close on the same 2xATR trail rule at 4h closes. Real trades: forget closed positions."""
     msgs = []
@@ -268,9 +300,22 @@ def check_open(st, prods):
                         msgs.append("DRY RUN निकास: %s %s, एंट्री %s, निकास लगभग %s, फ़ीस के बाद $%.2f" % (sym, "लॉन्ग" if L else "शॉर्ट", S.fp(p["px"]), S.fp(ex), net))
                         st.pop(sym); break
             elif sym in prods and T.KEY and T.SECRET:
-                if T.pos_size(prods[sym]["id"]) == 0:
+                pid = prods[sym]["id"]; n = T.pos_size(pid)
+                if n == 0:
                     msgs.append("असली ट्रेड बंद हो चुका: %s (ट्रेलिंग स्टॉप लगा या आपने बंद किया)। Delta ऐप में नतीजा देखें।" % sym)
                     st.pop(sym)
+                elif not READ_ONLY and not stops(pid):
+                    # a live position with no stop on Delta: put the 2xATR trailing stop back, or close it
+                    c, d = load(sym, 30); a = prepare(c, d)[-1]["atr"]
+                    ex = "sell" if n > 0 else "buy"
+                    ok, err = place_stop(pid, ex, abs(n), S.tick_round(TRAIL * a, prods[sym]["tick"])) if fin(a) else (False, "ATR नहीं बना")
+                    if ok: msgs.append("ज़रूरी: %s पर स्टॉप नहीं मिला था, बॉट ने %g × ATR ट्रेलिंग स्टॉप दोबारा लगा दिया। Delta ऐप में Stop Orders में देख लें।" % (sym, TRAIL))
+                    else:
+                        try:
+                            close_now(pid, ex, abs(n)); st.pop(sym)
+                            msgs.append("ज़रूरी: %s पर स्टॉप नहीं लग पाया, इसलिए पोज़िशन बंद कर दी।\n%s" % (sym, err))
+                        except Exception as e:
+                            msgs.append("बहुत ज़रूरी: %s पर स्टॉप नहीं है और बॉट पोज़िशन बंद नहीं कर पाया। Delta ऐप में अभी खुद बंद करें।\n%s" % (sym, str(e)[:200]))
         except Exception as e:
             print("open check", sym, e)
     return msgs
@@ -307,30 +352,30 @@ def enter(x, s, c, f, bt, st):
     side, ex_side = ("buy", "sell") if L else ("sell", "buy")
     try:
         if T.pos_size(x["id"]) != 0: return None
-        T.api("POST", "/v2/products/%d/orders/leverage" % x["id"], data={"leverage": str(LEV)})
-        o = T.order(x["id"], side, n, client_order_id="gfs%d" % int(time.time()))
+        res(T.api("POST", "/v2/products/%d/orders/leverage" % x["id"], data={"leverage": str(LEV)}))
+        o = res(T.api("POST", "/v2/orders", data={"product_id": x["id"], "size": int(n), "side": side, "order_type": "market_order", "client_order_id": "gfs%d" % int(time.time())})) or {}
         time.sleep(2)
         filled = abs(T.pos_size(x["id"]))
         if filled < 1: return head + body + "\nऑर्डर भेजा (%s) पर पोज़िशन नहीं बनी। Delta ऐप में देख लें।" % o.get("id")
     except Exception as e:
         return head + body + "\nऑर्डर नहीं लगा: " + str(e)[:200]
-    t = S.tick_round(stop_d, x["tick"]); ta = str(-t) if ex_side == "sell" else str(t)
-    err = ""
-    for _ in range(2):
-        try:
-            T.order(x["id"], ex_side, filled, stop_order_type="stop_loss_order", trail_amount=ta,
-                    stop_trigger_method="mark_price", reduce_only="true")
-            st[x["sym"]] = dict(dry=False, t=int(time.time()), side=s, px=px, q=filled * x["cv"])
-            return "असली ट्रेड लगा! " + head + body + "\nDelta पर ट्रेलिंग स्टॉप लगा, अमाउंट %s" % S.fp(t)
-        except Exception as e:
-            err = str(e)[:200]; time.sleep(2)
+    t = S.tick_round(stop_d, x["tick"])
+    ok, err = place_stop(x["id"], ex_side, filled, t)
+    if ok:
+        st[x["sym"]] = dict(dry=False, t=int(time.time()), side=s, px=px, q=filled * x["cv"])
+        return "असली ट्रेड लगा! " + head + body + "\nDelta पर %g × ATR ट्रेलिंग स्टॉप लगा और वापस पढ़कर पक्का किया (अमाउंट %s)। ऐप में Orders > Stop Orders में दिखेगा।" % (TRAIL, S.fp(t))
     try:
-        T.order(x["id"], ex_side, filled, reduce_only="true")
+        close_now(x["id"], ex_side, filled)
         return "ज़रूरी: %s पर ट्रेलिंग स्टॉप नहीं लग पाया, इसलिए पोज़िशन तुरंत बंद कर दी।\n%s" % (x["sym"], err)
     except Exception as e:
+        st[x["sym"]] = dict(dry=False, t=int(time.time()), side=s, px=px, q=filled * x["cv"])
         return "बहुत ज़रूरी: %s पर ट्रेलिंग स्टॉप नहीं लगा और पोज़िशन बंद भी नहीं हुई। Delta ऐप में अभी खुद बंद करें।\n%s" % (x["sym"], str(e)[:200])
 
+READ_ONLY = False
+
 def main(report=False):
+    global READ_ONLY
+    READ_ONLY = report
     bt = daily_bt()
     ok = passing(bt)
     coins = {x["sym"]: x for x in coin_list()}
@@ -343,17 +388,21 @@ def main(report=False):
         try:
             c, d = load(sym, 60)
             if len(c) < 60: continue
+            now = int(time.time())
+            if c[-1]["t"] // H4 >= now // H4: c = c[:-1]          # never use the 4h candle that is still forming
+            if now - (c[-1]["t"] + H4) > ENTRY_WIN: continue        # too late after the close: backtest enters at the next open
             f = prepare(c, d)
             s = side_at(c, f, len(c) - 1)
             if not s: continue
             sigs += 1
+            if report: continue                                    # report never places an order
             if len(st) >= MAX_OPEN:
                 msgs.append("GFS सिग्नल %s %s छोड़ा: पहले से %d ट्रेड खुले हैं (सीमा GFS_MAX_OPEN=%d)।" % (sym, "लॉन्ग" if s == "L" else "शॉर्ट", len(st), MAX_OPEN)); continue
             m = enter(x, s, c, f, ok[sym], st)
             if m: msgs.append(m)
         except Exception as e:
             print(sym, e)
-    jsave(STATE, st)
+    if not report: jsave(STATE, st)
     for m in msgs: S.send(m)
     first_run_of_day = time.gmtime().tm_hour == 0
     if report or first_run_of_day:
